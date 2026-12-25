@@ -155,3 +155,31 @@ class YouTubeService:
                 break
 
         return tempo, key, gender
+
+    # ─────────────────────────────────────────────────────────────────────────────
+
+    # Les beats publiés pendant l'année spécifiée sont récupérés via l'API YouTube.
+    def get_beats_published_in_year(self, year: int) -> list[dict]:
+        """Retourne la liste des beats publiés pendant l'année spécifiée."""
+        channel_id = self.get_channel_id()
+        if not channel_id:
+            raise ValueError(f"Impossible de récupérer l'ID du channel pour le handle {self.channel_handle}")
+
+        all_videos = self.fetch_all_videos(channel_id)
+        all_videos.sort(key=lambda v: v.get("snippet", {}).get("publishedAt", ""), reverse=True)
+        beats_in_year = []
+
+        for video in all_videos:
+            snippet = video.get("snippet", {})
+            published_at = snippet.get("publishedAt", "")
+            if published_at.startswith(str(year)):
+                beat_info = {
+                    "id": video["id"],
+                    "title": snippet.get("title", ""),
+                    "description": snippet.get("description", ""),
+                    "thumbnail_url": snippet.get("thumbnails", {}).get("high", {}).get("url", ""),
+                    "published_at": published_at,
+                }
+                beats_in_year.append(beat_info)
+
+        return beats_in_year
