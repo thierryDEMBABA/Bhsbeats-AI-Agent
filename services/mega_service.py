@@ -26,8 +26,42 @@ class MegaService:
     TIMEOUT = 60
 
     def __init__(self, beats_root_path: str):
-        # Strips slashes — la racine Mega est représentée par une chaîne vide
         self.beats_root_path = beats_root_path.strip("/")
+        # Cache : { nom_normalisé -> chemin_exact } construit une seule fois
+        self._folder_cache: dict[str, str] | None = None
+
+    def _build_folder_cache(self) -> None:
+        """Construit le cache de tous les dossiers Mega en 2 niveaux (1 appel racine + N genres)."""
+        import unicodedata
+
+        def _norm(s: str) -> str:
+            return unicodedata.normalize("NFC", s).lower()
+
+        def _mega_ls(path: str | None) -> list[str]:
+            cmd = f'mega-ls "{path}"' if path else "mega-ls"
+            try:
+                r = subprocess.run(
+                    cmd, capture_output=True, text=True, encoding="utf-8",
+                    timeout=self.TIMEOUT, shell=SHELL
+                )
+                return [l.strip() for l in r.stdout.splitlines() if l.strip()] if r.returncode == 0 else []
+            except Exception:
+                return []
+
+        print("   [Mega] Construction du cache des dossiers...")
+        cache: dict[str, str] = {}
+        root = self.beats_root_path if self.beats_root_path else None
+        root_entries = _mega_ls(root)
+
+        for entry in root_entries:
+            cache[_norm(entry)] = entry
+            # Chercher aussi dans les sous-dossiers (genres)
+            genre_path = f"{root}/{entry}" if root else entry
+            for beat in _mega_ls(genre_path):
+                cache[_norm(beat)] = f"{genre_path}/{beat}"
+
+        print(f"   [Mega] Cache prêt — {len(cache)} dossier(s) indexé(s)")
+        self._folder_cache = cache
 
     def process_beat_files(
         self, titre_atomique: str, local_tagged_dir: str,
@@ -123,51 +157,21 @@ class MegaService:
         return result if result else None
 
     def _find_folder_name(self, titre_atomique: str) -> str | None:
-        """
-        Cherche le dossier du beat en 2 niveaux (racine → sous-dossiers genre).
-        Retourne le chemin exact avec la bonne casse, ex: "Instrumentale/Godzilla II".
-        MEGAcmd est case-sensitive : le chemin retourné doit être exact.
-        """
+        """Cherche le dossier exact du beat via le cache (insensible à la casse)."""
         import unicodedata
 
         def _norm(s: str) -> str:
             return unicodedata.normalize("NFC", s).lower()
 
-        def _mega_ls(path: str | None) -> list[str]:
-            cmd = f'mega-ls "{path}"' if path else "mega-ls"
-            try:
-                r = subprocess.run(
-                    cmd, capture_output=True, text=True, encoding="utf-8",
-                    timeout=self.TIMEOUT, shell=SHELL
-                )
-                if r.returncode != 0:
-                    return []
-                return [l.strip() for l in r.stdout.splitlines() if l.strip()]
-            except Exception:
-                return []
+        if self._folder_cache is None:
+            self._build_folder_cache()
 
-        print(f"   [Mega] Recherche du dossier pour '{titre_atomique}'...")
-        root = self.beats_root_path if self.beats_root_path else None
-
-        # Niveau 1 : racine (ou beats_root_path)
-        root_entries = _mega_ls(root)
-        for entry in root_entries:
-            if _norm(entry) == _norm(titre_atomique):
-                print(f"   [Mega] Trouvé à la racine : {entry}")
-                return entry
-
-        # Niveau 2 : sous-dossiers genre
-        for genre in root_entries:
-            genre_path = f"{root}/{genre}" if root else genre
-            beat_entries = _mega_ls(genre_path)
-            for beat in beat_entries:
-                if _norm(beat) == _norm(titre_atomique):
-                    path = f"{genre_path}/{beat}"
-                    print(f"   [Mega] Trouvé dans '{genre}' : {beat}")
-                    return path
-
-        print(f"   [Mega] Dossier introuvable pour '{titre_atomique}'")
-        return None
+        path = self._folder_cache.get(_norm(titre_atomique))
+        if path:
+            print(f"   [Mega] Trouvé : {path}")
+        else:
+            print(f"   [Mega] Dossier introuvable pour '{titre_atomique}'")
+        return path
 
     @staticmethod
     def _classify_mp3s(files: list[str]) -> tuple[str | None, str | None]:

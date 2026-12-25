@@ -46,6 +46,7 @@ BEAT_TAG_INTERVAL      = int(os.getenv("BEAT_TAG_INTERVAL", "30"))
 MISSING_LOG_FILE      = Path(__file__).parent / "missing_audio_beats.json"
 RETRY_QUEUE_FILE      = Path(__file__).parent / "retry_queue.json"
 CREATED_TAGGED_LOG    = Path(__file__).parent / "created_tagged_log.json"
+BEAT_INDEX_FILE       = Path(__file__).parent / "beat_index.json"
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
@@ -97,6 +98,10 @@ def main(dry_run: bool = False, retry_only: bool = False, retag: bool = False):
         missing_audio = load_json(MISSING_LOG_FILE)
         already_missing_urls = {e["youtube_url"] for e in missing_audio}
 
+        # Index local des beats déjà en base (évite les appels Mega/OneDrive inutiles)
+        beat_index: set[str] = set(load_json(BEAT_INDEX_FILE))
+        print(f"[Index] {len(beat_index)} beat(s) déjà indexé(s)\n")
+
         created = skipped = missing = queued = 0
 
         for video in videos:
@@ -105,6 +110,12 @@ def main(dry_run: bool = False, retry_only: bool = False, retag: bool = False):
             title       = snippet["title"]
 
             print(f"\n── {title}")
+
+            # Déjà en base → skip immédiat, pas d'appel aux services audio
+            if youtube_url in beat_index:
+                print("   [INDEX] Déjà en base, skip.")
+                skipped += 1
+                continue
 
             titre_atomique  = YouTubeService.extract_titre_atomique(title)
             solded          = YouTubeService.is_sold(title)
@@ -176,8 +187,13 @@ def main(dry_run: bool = False, retry_only: bool = False, retag: bool = False):
 
             if status == "created":
                 print("   [SYMFONY] Créé en base ✓")
+                beat_index.add(youtube_url)
+                save_json(BEAT_INDEX_FILE, list(beat_index))
                 created += 1
             elif status == "skipped":
+                # Déjà en base côté serveur mais pas dans l'index local → on indexe
+                beat_index.add(youtube_url)
+                save_json(BEAT_INDEX_FILE, list(beat_index))
                 print("   [SYMFONY] Déjà présent, ignoré.")
                 skipped += 1
             elif status == "server_error":
