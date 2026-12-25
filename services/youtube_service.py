@@ -121,10 +121,12 @@ class YouTubeService:
         reste = re.sub(r'\s+', ' ', reste).strip()
 
         # 4. Si pas de reste, retourner juste le titre_atomique
-        if not reste:
-            return titre_atomique
+        sold_prefix = "[SOLD] " if re.search(r'\[sold\]', youtube_title, re.IGNORECASE) else ""
 
-        return f'"{titre_atomique}" - {reste}'
+        if not reste:
+            return f'{sold_prefix}"{titre_atomique}"'
+
+        return f'{sold_prefix}"{titre_atomique}" - {reste}'
 
     @staticmethod
     def parse_description(description: str, title: str = "") -> tuple[int, str, str]:
